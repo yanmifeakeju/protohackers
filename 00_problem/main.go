@@ -16,10 +16,9 @@ func main() {
 	}
 
 	defer listener.Close()
-	slog.Info("Listening", "port", port)
+	slog.Info("Listening", "address", listener.Addr().String())
 
 	for {
-
 		conn, err := listener.Accept()
 		if err != nil {
 			slog.Error("Error accepting conn", "err", err)
@@ -33,7 +32,14 @@ func main() {
 func handle(conn net.Conn) {
 	defer conn.Close()
 
-	if _, err := io.Copy(conn, conn); err != nil {
-		slog.Error("copy", "err", err)
+	remoteAddr := conn.RemoteAddr().String()
+	slog.Info("Accepted", "remote_addr", remoteAddr)
+
+	n, err := io.Copy(conn, conn)
+	if err != nil {
+		slog.Error("copy", "remote_addr", remoteAddr, "err", err)
+		return
 	}
+
+	slog.Info("Closed", "remote_addr", remoteAddr, "bytes", n)
 }

@@ -4,7 +4,7 @@
 *.dll
 *.so
 *.dylib
-00_problem/00_problem
+tmp
 
 # Test binary, built with `go test -c`
 *.test
