@@ -2,167 +2,50 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
-	"encoding/json/jsontext"
 	"io"
 	"net"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 )
-
-func TestIsPrime(t *testing.T) {
-	tests := []struct {
-		name string
-		n    jsontext.Value
-		want bool
-	}{
-		{"negative", jsontext.Value("-7"), false},
-		{"zero", jsontext.Value("0"), false},
-		{"one", jsontext.Value("1"), false},
-		{"two", jsontext.Value("2"), true},
-		{"small prime", jsontext.Value("3"), true},
-		{"small composite", jsontext.Value("4"), false},
-		{"float", jsontext.Value("7.5"), false},
-		{"large invalid number", jsontext.Value("239813095069782022754783254137403891958168463309959299888"), false},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isPrime(tc.n).Prime; got != tc.want {
-				t.Errorf("isPrime(%v) = %v, want %v", tc.n, got, tc.want)
-			}
-		})
-	}
-}
 
 func TestProcess(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		want  string
+		name    string
+		input   string
+		want    bool
+		wantErr bool
 	}{
-		{
-			name:  "request valid prime number",
-			input: `{"method":"isPrime", "number":7}` + "\n",
-			want:  `{"method":"isPrime","prime":true}` + "\n",
-		},
-		{
-			name: "multiple requests",
-			input: lines(
-				`{"method":"isPrime", "number":7}`,
-				`{"method":"isPrime", "number":-7}`,
-				`{"method":"isPrime", "number":10}`,
-				`{"method":"isPrime", "number":5}`,
-				`{"method":"isPrime", "number":2}`,
-			),
-			want: lines(
-				`{"method":"isPrime","prime":true}`,
-				`{"method":"isPrime","prime":false}`,
-				`{"method":"isPrime","prime":false}`,
-				`{"method":"isPrime","prime":true}`,
-				`{"method":"isPrime","prime":true}`,
-			),
-		},
-
-		{
-			name:  "request extraneous field",
-			input: `{"method":"isPrime", "number":7, "extra":"hellooooo"}` + "\n",
-			want:  `{"method":"isPrime","prime":true}` + "\n",
-		},
-
-		{
-			name:  "request exceeding default 64KB scanner buffer",
-			input: `{"method":"isPrime", "number":7, "extra":"` + strings.Repeat("a", 70_000) + `"}` + "\n",
-			want:  `{"method":"isPrime","prime":true}` + "\n",
-		},
-
-		{
-			name: "malformed requests no method",
-			input: lines(
-				`{"method":"isPrime", "number":7}`,
-				`{"number": -7}`,
-				`{"method":"isPrime", "number":10}`,
-				`{"method":"isPrime", "number":5}`,
-				`{"method":"isPrime", "number":2}`,
-			),
-			want: lines(
-				`{"method":"isPrime","prime":true}`,
-				"malformed",
-			),
-		},
-
-		{
-			name: "malformed requests incorret method",
-			input: lines(
-				`{"method":"isPrime", "number":7}`,
-				`{"method":"hasPrime", "number": -7}`,
-				`{"method":"isPrime", "number":10}`,
-				`{"method":"isPrime", "number":5}`,
-				`{"method":"isPrime", "number":2}`,
-			),
-			want: lines(
-				`{"method":"isPrime","prime":true}`,
-				"malformed",
-			),
-		},
-		{
-			name: "malformed requests no number",
-			input: lines(
-				`{"method":"isPrime", "number":7}`,
-				`{"method":"isPrime"}`, // no number
-				`{"method":"isPrime", "number":10}`,
-				`{"method":"isPrime", "number":5}`,
-				`{"method":"isPrime", "number":2}`,
-			),
-			want: lines(
-				`{"method":"isPrime","prime":true}`,
-				"malformed",
-			),
-		},
-
-		{
-			name: "malformed requests string number",
-			input: lines(
-				`{"method":"isPrime", "number":7}`,
-				`{"method":"isPrime", "number": "7"}`,
-				`{"method":"isPrime", "number":10}`,
-				`{"method":"isPrime", "number":5}`,
-				`{"method":"isPrime", "number":2}`,
-			),
-			want: lines(
-				`{"method":"isPrime","prime":true}`,
-				"malformed",
-			),
-		},
-
-		{
-			name: "malformed requests invalid json",
-			input: lines(
-				`{"method":"isPrime", "number":7}`,
-				`{"method":"isPrime"`,
-				`{"method":"isPrime", "number":10}`,
-				`{"method":"isPrime", "number":5}`,
-				`{"method":"isPrime", "number":2}`,
-			),
-			want: lines(
-				`{"method":"isPrime","prime":true}`,
-				"malformed",
-			),
-		},
+		{"valid prime", `{"method":"isPrime","number":7}`, true, false},
+		{"valid prime e0", `{"method":"isPrime","number":7e0}`, true, false},
+		{"valid prime e1", `{"method":"isPrime","number":0.7e1}`, true, false},
+		{"valid prime decimal", `{"method":"isPrime","number":7.0}`, true, false},
+		{"valid composite", `{"method":"isPrime","number":10}`, false, false},
+		{"valid composite decimal", `{"method":"isPrime","number":10.0}`, false, false},
+		{"valid negative", `{"method":"isPrime","number":-7}`, false, false},
+		{"valid float", `{"method":"isPrime","number":7.5}`, false, false},
+		{"valid float e1", `{"method":"isPrime","number":75e-1}`, false, false},
+		{"valid huge composite", `{"method":"isPrime","number":239813095069782022754783254137403891958168463309959299888}`, false, false},
+		{"valid huge prime", `{"method":"isPrime","number":999999999999999989}`, true, false},
+		{"valid huge prime decimal", `{"method":"isPrime","number":999999999999999989.0}`, true, false},
+		{"valid extraneous field", `{"method":"isPrime","number":7,"extra":"hello"}`, true, false},
+		{"malformed no method", `{"number":7}`, false, true},
+		{"malformed wrong method", `{"method":"hasPrime","number":7}`, false, true},
+		{"malformed no number", `{"method":"isPrime"}`, false, true},
+		{"malformed string number", `{"method":"isPrime","number":"7"}`, false, true},
+		{"malformed invalid json", `{"method":"isPrime"`, false, true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			in := strings.NewReader(tc.input)
-			out := bytes.Buffer{}
-
-			process(in, &out)
-
-			got := out.String()
-			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
+			got, err := process([]byte(tc.input))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("process() err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && got.Prime != tc.want {
+				t.Errorf("process() Prime = %v, want %v", got.Prime, tc.want)
 			}
 		})
 	}
@@ -210,6 +93,55 @@ func TestHandle(t *testing.T) {
 	}
 }
 
+func TestHandleMultiple(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+
+	if err := clientConn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	defer clientConn.Close()
+
+	go handle(serverConn)
+
+	reader := bufio.NewReader(clientConn)
+
+	chunks := []string{
+		`{"method":"isPrime","number":7}`,
+		`{"method":"isPrime","number":10}`,
+		`{"method":"isPrime","number":2}`,
+		`{"method":"isPrime","number":1}`,
+		`{"method":"isPrime","number":-7}`,
+	}
+
+	response := []string{}
+
+	for _, chunk := range chunks {
+		if _, err := io.WriteString(clientConn, chunk+"\n"); err != nil {
+			t.Fatalf("write failed: %v", err)
+		}
+
+		got, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read failed: %v", err)
+		}
+
+		response = append(response, got)
+	}
+
+	want := []string{
+		`{"method":"isPrime","prime":true}` + "\n",
+		`{"method":"isPrime","prime":false}` + "\n",
+		`{"method":"isPrime","prime":true}` + "\n",
+		`{"method":"isPrime","prime":false}` + "\n",
+		`{"method":"isPrime","prime":false}` + "\n",
+	}
+
+	if !slices.Equal(response, want) {
+		t.Errorf("got %v, want %v", response, want)
+	}
+}
+
 func TestServer(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -231,7 +163,7 @@ func TestServer(t *testing.T) {
 		wg.Go(func() {
 			conn, err := net.Dial("tcp", listener.Addr().String())
 			if err != nil {
-				t.Errorf("dail: %v", err)
+				t.Errorf("dial: %v", err)
 				return
 			}
 
@@ -262,6 +194,49 @@ func TestServer(t *testing.T) {
 	}
 }
 
-func lines(s ...string) string {
-	return strings.Join(s, "\n") + "\n"
+func TestServerShutdownWithIdleClient(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer listener.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	accepted := make(chan struct{})
+	done := make(chan error, 1)
+
+	go func() {
+		done <- server(ctx, listener, func(conn net.Conn) {
+			close(accepted)
+			handle(conn)
+		})
+	}()
+
+	conn, err := net.DialTimeout("tcp", listener.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer conn.Close()
+
+	select {
+	case <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not accept the client")
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("server returned an error: %v", err)
+		}
+
+	case <-time.After(7 * time.Second):
+		t.Fatal("server did not shutdown with an idle client")
+	}
 }

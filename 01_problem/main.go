@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type request struct {
@@ -53,18 +54,12 @@ func server(ctx context.Context, listener net.Listener, h func(net.Conn)) error 
 	slog.Info("Listening", "address", listener.Addr().String())
 
 	var wg sync.WaitGroup
-	defer wg.Wait() // wait for all in-fligh connection before server returns
+	defer wg.Wait() // wait for all in-flight connections before server returns
 
-	done := make(chan struct{})
-	defer close(done)
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			listener.Close()
-		case <-done:
-		}
-	}()
+	stop := context.AfterFunc(ctx, func() {
+		listener.Close()
+	})
+	defer stop()
 
 	for {
 		conn, err := listener.Accept()
@@ -77,6 +72,16 @@ func server(ctx context.Context, listener net.Listener, h func(net.Conn)) error 
 		}
 
 		wg.Go(func() {
+			stop := context.AfterFunc(ctx, func() {
+				if err := conn.SetDeadline(
+					time.Now().Add(5 * time.Second),
+				); err != nil {
+					conn.Close()
+				}
+			})
+
+			defer stop()
+
 			h(conn)
 		})
 	}
@@ -88,32 +93,24 @@ func handle(conn net.Conn) {
 	remoteAddr := conn.RemoteAddr().String()
 	slog.Info("Accepted", "remote_addr", remoteAddr)
 
-	process(conn, conn)
-}
-
-func process(in io.Reader, out io.Writer) {
-	scanner := bufio.NewScanner(in)
+	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 1024), 1024*1024)
 
-	enc := jsontext.NewEncoder(out)
+	enc := jsontext.NewEncoder(conn)
 
 	for scanner.Scan() {
-		var req request
-		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
-			slog.Error("unmarshal", "err", err)
-			io.WriteString(out, "malformed\n")
+		res, err := process(scanner.Bytes())
+		if err != nil {
+			slog.Debug("process", "err", err)
+			if _, err := io.WriteString(conn, "malformed\n"); err != nil {
+				slog.Info("write malformed", "err", err)
+			}
+
 			return
 		}
 
-		if req.Method == nil || *req.Method != "isPrime" || req.Number.Kind() != '0' {
-			slog.Error("malformed", "method", req.Method, "number", req.Number.String())
-			io.WriteString(out, "malformed\n")
-			return
-		}
-
-		result := isPrime(req.Number)
-		if err := json.MarshalEncode(enc, result); err != nil {
-			slog.Error("marshal", "err", err)
+		if err := json.MarshalEncode(enc, res); err != nil {
+			slog.Info("write response", "err", err)
 			return
 		}
 	}
@@ -125,11 +122,24 @@ func process(in io.Reader, out io.Writer) {
 
 const method = "isPrime"
 
-func isPrime(raw jsontext.Value) response {
-	var n big.Int
-	if err := n.UnmarshalText(raw); err != nil {
-		return response{Method: method, Prime: false}
+var errMalformed = errors.New("malformed request")
+
+func process(line []byte) (response, error) {
+	var req request
+	if err := json.Unmarshal(line, &req); err != nil {
+		return response{}, err
 	}
 
-	return response{Method: method, Prime: n.ProbablyPrime(20)}
+	if req.Method == nil || *req.Method != method || req.Number.Kind() != '0' {
+		return response{}, errMalformed
+	}
+
+	var n big.Rat
+	if err := n.UnmarshalText(req.Number); err != nil {
+		return response{}, err
+	}
+
+	prime := n.IsInt() && n.Num().ProbablyPrime(20)
+
+	return response{Method: method, Prime: prime}, nil
 }
