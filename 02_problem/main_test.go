@@ -304,9 +304,6 @@ func TestHandler(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
-
 		})
-
 	}
-
 }

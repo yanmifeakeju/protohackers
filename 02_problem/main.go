@@ -76,13 +76,12 @@ func server(ctx context.Context, listener net.Listener, h func(net.Conn)) error 
 }
 
 func handle(conn net.Conn) {
-
 	remoteAddr := conn.RemoteAddr().String()
 	slog.Info("Accepted", "remote_addr", remoteAddr)
 
 	defer func() {
 		conn.Close()
-		slog.Info("Disconneted", "remote_addr", remoteAddr)
+		slog.Info("Disconnected", "remote_addr", remoteAddr)
 	}()
 
 	var data [9]byte
@@ -106,24 +105,17 @@ func handle(conn net.Conn) {
 		switch op {
 		case 'I':
 			st.insert(v1, v2)
-
 		case 'Q':
 			binary.BigEndian.PutUint32(out[:], uint32(st.query(v1, v2)))
 			if _, err := conn.Write(out[:]); err != nil {
 				return
 			}
-
 		}
 	}
 }
 
 func decode(data [9]byte) (byte, int32, int32) {
-	op := data[0]
-
-	v1 := int32(binary.BigEndian.Uint32(data[1:5]))
-	v2 := int32(binary.BigEndian.Uint32(data[5:9]))
-
-	return op, v1, v2
+	return data[0], int32(binary.BigEndian.Uint32(data[1:5])), int32(binary.BigEndian.Uint32(data[5:9]))
 }
 
 type store struct {
