@@ -8,6 +8,7 @@ Solutions to [Protohackers](https://protohackers.com/) server programming challe
 |---|---------|-----------|
 | 0 | [Smoke Test](https://protohackers.com/problem/0) | [`00_problem`](./00_problem) |
 | 1 | [Prime Time](https://protohackers.com/problem/1) | [`01_problem`](./01_problem) |
+| 2 | [Means to an End](https://protohackers.com/problem/2) | [`02_problem`](./02_problem) |
 
 ## Running a Solution
 
