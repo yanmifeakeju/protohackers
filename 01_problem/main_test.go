@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"protohackers.akeju.me/internal/server"
 )
 
 func TestProcess(t *testing.T) {
@@ -153,7 +155,7 @@ func TestServer(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- server(ctx, listener, handle)
+		errCh <- server.Serve(ctx, listener, handle)
 	}()
 
 	const numClients = 5
@@ -209,7 +211,7 @@ func TestServerShutdownWithIdleClient(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- server(ctx, listener, func(conn net.Conn) {
+		done <- server.Serve(ctx, listener, func(conn net.Conn) {
 			close(accepted)
 			handle(conn)
 		})

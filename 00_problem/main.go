@@ -1,31 +1,31 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"protohackers.akeju.me/internal/config"
+	"protohackers.akeju.me/internal/server"
 )
 
 func main() {
-	port := ":9000"
-	listener, err := net.Listen("tcp", port)
+	listener, err := net.Listen("tcp", config.Port())
 	if err != nil {
 		slog.Error("Error listening", "err", err)
 		os.Exit(1)
 	}
 
-	defer listener.Close()
-	slog.Info("Listening", "address", listener.Addr().String())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			slog.Error("Error accepting conn", "err", err)
-			continue
-		}
-
-		go handle(conn)
+	if err := server.Serve(ctx, listener, handle); err != nil {
+		slog.Error("server", "err", err)
+		os.Exit(1)
 	}
 }
 
