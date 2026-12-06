@@ -49,8 +49,8 @@ func TestChatNames(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &room{}
-			var existing strings.Builder
-			if err := r.add(99, "existing", &existing); err != nil {
+			existing := newQueuedClient(t, "existing")
+			if err := r.add(99, existing.client); err != nil {
 				t.Fatalf("add existing client: %v", err)
 			}
 			existing.Reset()
@@ -63,11 +63,10 @@ func TestChatNames(t *testing.T) {
 			if line, err := reader.ReadString('\n'); err != io.EOF {
 				t.Fatalf("invalid name: got %q, %v; want EOF", line, err)
 			}
-			// Rejected clients must not affect existing room members.
-			if !r.exists(99) {
+			if !hasClient(r, 99) {
 				t.Error("existing client was removed")
 			}
-			assertClientOutput(t, "existing", &existing, "")
+			assertClientOutput(t, "existing", existing, "")
 		})
 	}
 }
@@ -113,4 +112,39 @@ func readChatLine(t *testing.T, reader *bufio.Reader, want string) {
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
+}
+
+func TestChatPipelinedNameAndMessage(t *testing.T) {
+	handle := chat(&room{})
+	bob, bobReader := chatClient(t, handle)
+	writeChatLine(t, bob, "bob\n")
+	readChatLine(t, bobReader, "* The room contains: \n")
+
+	alice, aliceReader := chatClient(t, handle)
+	writeChatLine(t, alice, "alice\n  hello  \n")
+	readChatLine(t, aliceReader, "* The room contains: bob\n")
+	readChatLine(t, bobReader, "* alice has entered the room\n")
+	readChatLine(t, bobReader, "[alice]   hello  \n")
+}
+
+func TestChatSlowClientDoesNotBlockRoom(t *testing.T) {
+	handle := chat(&room{})
+	alice, aliceReader := chatClient(t, handle)
+	writeChatLine(t, alice, "alice\n")
+	readChatLine(t, aliceReader, "* The room contains: \n")
+
+	bob, _ := chatClient(t, handle)
+	writeChatLine(t, bob, "bob\n")
+	readChatLine(t, aliceReader, "* bob has entered the room\n")
+	for range outgoingQueueSize + 2 {
+		writeChatLine(t, alice, "hello\n")
+	}
+	readChatLine(t, aliceReader, "* bob has left the room\n")
+
+	carol, carolReader := chatClient(t, handle)
+	writeChatLine(t, carol, "carol\n")
+	readChatLine(t, carolReader, "* The room contains: alice\n")
+	readChatLine(t, aliceReader, "* carol has entered the room\n")
+	writeChatLine(t, alice, "still working\n")
+	readChatLine(t, carolReader, "[alice] still working\n")
 }

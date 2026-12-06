@@ -48,11 +48,9 @@ func handle(conn net.Conn) {
 	for {
 		_, err := io.ReadFull(conn, data[:])
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				// Peer closed
-				return
+			if !errors.Is(err, io.EOF) {
+				slog.Error("read", "err", err)
 			}
-			slog.Error("read", "err", err)
 			return
 		}
 

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 )
@@ -10,23 +11,23 @@ import (
 func TestRoom(t *testing.T) {
 	t.Run("client exists only while in the room", func(t *testing.T) {
 		r := &room{}
-		if r.exists(1) {
+		if hasClient(r, 1) {
 			t.Error("client exists in an empty room")
 		}
 
-		var output strings.Builder
-		if err := r.add(1, "user1", &output); err != nil {
+		output := newQueuedClient(t, "user1")
+		if err := r.add(1, output.client); err != nil {
 			t.Fatalf("add user1: %v", err)
 		}
-		if !r.exists(1) {
+		if !hasClient(r, 1) {
 			t.Error("added client does not exist")
 		}
-		if r.exists(99) {
+		if hasClient(r, 99) {
 			t.Error("unknown client exists")
 		}
 
 		r.remove(1)
-		if r.exists(1) {
+		if hasClient(r, 1) {
 			t.Error("removed client still exists")
 		}
 	})
@@ -51,11 +52,12 @@ func TestRoom(t *testing.T) {
 			c.Reset()
 		}
 
-		writeErr := errors.New("write failed")
-		if err := r.add(3, "user3", failingWriter{err: writeErr}); !errors.Is(err, writeErr) {
-			t.Errorf("add user3: got error %v, want %v", err, writeErr)
+		closed := newQueuedClient(t, "user3")
+		closed.Close()
+		if err := r.add(3, closed.client); !errors.Is(err, errClientClosed) {
+			t.Errorf("add closed client: got %v, want %v", err, errClientClosed)
 		}
-		if r.exists(3) {
+		if hasClient(r, 3) {
 			t.Error("client exists after failed add")
 		}
 
@@ -67,11 +69,11 @@ func TestRoom(t *testing.T) {
 		assertClientOutput(t, "user1", clients[0], "")
 		assertClientOutput(t, "user2", clients[1], "")
 
-		var newcomer strings.Builder
-		if err := r.add(4, "user4", &newcomer); err != nil {
+		newcomer := newQueuedClient(t, "user4")
+		if err := r.add(4, newcomer.client); err != nil {
 			t.Fatalf("add user4: %v", err)
 		}
-		assertClientOutput(t, "user4", &newcomer, "* The room contains: user1, user2\n")
+		assertClientOutput(t, "user4", newcomer, "* The room contains: user1, user2\n")
 	})
 
 	t.Run("user sends message to a room", func(t *testing.T) {
@@ -124,11 +126,11 @@ func TestRoom(t *testing.T) {
 		r, _ := newTestRoom(t, "user1", "user2")
 		r.remove(1)
 
-		var newcomer strings.Builder
-		if err := r.add(3, "user3", &newcomer); err != nil {
+		newcomer := newQueuedClient(t, "user3")
+		if err := r.add(3, newcomer.client); err != nil {
 			t.Fatalf("add user3: %v", err)
 		}
-		assertClientOutput(t, "user3", &newcomer, "* The room contains: user2\n")
+		assertClientOutput(t, "user3", newcomer, "* The room contains: user2\n")
 	})
 
 	t.Run("unknown user cannot send messages", func(t *testing.T) {
@@ -155,30 +157,62 @@ func TestRoom(t *testing.T) {
 	})
 }
 
-// newTestRoom assigns IDs starting at 1 and preserves each client's join messages.
-func newTestRoom(t *testing.T, names ...string) (*room, []*strings.Builder) {
+func hasClient(r *room, clientID uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.clients[clientID]
+	return ok
+}
+
+func newTestRoom(t *testing.T, names ...string) (*room, []*queuedClient) {
 	t.Helper()
 
 	r := &room{}
-	clients := make([]*strings.Builder, len(names))
+	clients := make([]*queuedClient, len(names))
 	for i, name := range names {
-		clients[i] = new(strings.Builder)
-		if err := r.add(uint64(i+1), name, clients[i]); err != nil {
+		clients[i] = newQueuedClient(t, name)
+		if err := r.add(uint64(i+1), clients[i].client); err != nil {
 			t.Fatalf("add %s: %v", name, err)
 		}
 	}
 	return r, clients
 }
 
-type failingWriter struct {
-	err error
+type queuedClient struct {
+	*client
+	transcript strings.Builder
 }
 
-func (w failingWriter) Write([]byte) (int, error) {
-	return 0, w.err
+func newQueuedClient(t *testing.T, name string) *queuedClient {
+	t.Helper()
+	conn, peer := net.Pipe()
+	c := &client{
+		name: name,
+		conn: conn,
+		out:  make(chan string, outgoingQueueSize),
+		done: make(chan struct{}),
+	}
+	t.Cleanup(func() { c.Close(); peer.Close() })
+	return &queuedClient{client: c}
 }
 
-func assertClientOutput(t *testing.T, name string, client *strings.Builder, want string) {
+func (c *queuedClient) String() string {
+	for {
+		select {
+		case line := <-c.out:
+			c.transcript.WriteString(line)
+		default:
+			return c.transcript.String()
+		}
+	}
+}
+
+func (c *queuedClient) Reset() {
+	_ = c.String()
+	c.transcript.Reset()
+}
+
+func assertClientOutput(t *testing.T, name string, client *queuedClient, want string) {
 	t.Helper()
 
 	if got := client.String(); got != want {
