@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"protohackers.akeju.me/internal/config"
@@ -32,24 +34,24 @@ func main() {
 }
 
 func handle(conn net.Conn) {
-	remoteAddr := conn.RemoteAddr().String()
-	slog.Info("Accepted", "remote_addr", remoteAddr)
+	log := slog.With("remote_addr", conn.RemoteAddr().String())
+	log.Info("Accepted")
 
 	defer func() {
 		conn.Close()
-		slog.Info("Disconnected", "remote_addr", remoteAddr)
+		log.Info("Disconnected")
 	}()
 
 	var data [9]byte
 	var out [4]byte
 
-	st := &store{entries: map[int32]int32{}}
+	var st store
 
 	for {
 		_, err := io.ReadFull(conn, data[:])
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
-				slog.Error("read", "err", err)
+				log.Debug("read", "err", err)
 			}
 			return
 		}
@@ -62,6 +64,7 @@ func handle(conn net.Conn) {
 		case 'Q':
 			binary.BigEndian.PutUint32(out[:], uint32(st.query(v1, v2)))
 			if _, err := conn.Write(out[:]); err != nil {
+				log.Debug("write", "err", err)
 				return
 			}
 		}
@@ -72,28 +75,47 @@ func decode(data [9]byte) (byte, int32, int32) {
 	return data[0], int32(binary.BigEndian.Uint32(data[1:5])), int32(binary.BigEndian.Uint32(data[5:9]))
 }
 
+// store keeps prices sorted by timestamp.
 type store struct {
-	entries map[int32]int32
+	entries []entry
+}
+
+type entry struct {
+	timestamp, price int32
+}
+
+func (st *store) search(timestamp int32) (int, bool) {
+	return slices.BinarySearchFunc(st.entries, timestamp, func(e entry, ts int32) int {
+		return cmp.Compare(e.timestamp, ts)
+	})
 }
 
 func (st *store) insert(timestamp, price int32) {
-	st.entries[timestamp] = price
+	i, found := st.search(timestamp)
+	if found {
+		st.entries[i].price = price
+		return
+	}
+	st.entries = slices.Insert(st.entries, i, entry{timestamp, price})
 }
 
 func (st *store) query(minTime, maxTime int32) int32 {
-	var sum int64
-	var count int64
-
-	for ts, price := range st.entries {
-		if ts >= minTime && ts <= maxTime {
-			sum += int64(price)
-			count++
-		}
-	}
-
-	if count == 0 {
+	if minTime > maxTime {
 		return 0
 	}
 
-	return int32(sum / count)
+	lo, _ := st.search(minTime)
+	hi, found := st.search(maxTime)
+	if found {
+		hi++
+	}
+	if lo == hi {
+		return 0
+	}
+
+	var sum int64
+	for _, e := range st.entries[lo:hi] {
+		sum += int64(e.price)
+	}
+	return int32(sum / int64(hi-lo))
 }

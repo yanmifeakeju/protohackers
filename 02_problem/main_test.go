@@ -4,13 +4,13 @@ import (
 	"encoding/binary"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"testing"
 	"time"
 )
 
-// Helper to keep test cases readable while constructing valid [9]byte payloads
 func makePayload(op byte, v1, v2 int32) [9]byte {
 	var data [9]byte
 	data[0] = op
@@ -59,8 +59,8 @@ func TestDecode(t *testing.T) {
 			name:     "int32 min and max boundaries",
 			input:    makePayload(0xff, math.MinInt32, math.MaxInt32),
 			wantOp:   0xff,
-			wantVal1: math.MinInt32, // -2147483648 (0x80000000)
-			wantVal2: math.MaxInt32, //  2147483647 (0x7fffffff)
+			wantVal1: math.MinInt32,
+			wantVal2: math.MaxInt32,
 		},
 	}
 
@@ -78,7 +78,7 @@ func TestDecode(t *testing.T) {
 }
 
 func FuzzDecode(f *testing.F) {
-	f.Add(byte('A'), int32(0), int32(-1)) // seed corpus
+	f.Add(byte('A'), int32(0), int32(-1))
 
 	f.Fuzz(func(t *testing.T, op byte, v1, v2 int32) {
 		payload := makePayload(op, v1, v2)
@@ -182,7 +182,7 @@ func TestStore(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			st := &store{entries: make(map[int32]int32)}
+			var st store
 			for _, item := range tc.items {
 				st.insert(item.ts, item.price)
 			}
@@ -305,5 +305,34 @@ func TestHandler(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStoreMatchesScan(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	var st store
+	want := map[int32]int32{}
+
+	for range 2000 {
+		ts, price := r.Int32N(200)-100, r.Int32()-math.MaxInt32/2
+		st.insert(ts, price)
+		want[ts] = price
+
+		minTime, maxTime := r.Int32N(240)-120, r.Int32N(240)-120
+		var sum, count int64
+		for ts, price := range want {
+			if ts >= minTime && ts <= maxTime {
+				sum += int64(price)
+				count++
+			}
+		}
+		var mean int32
+		if count > 0 {
+			mean = int32(sum / count)
+		}
+
+		if got := st.query(minTime, maxTime); got != mean {
+			t.Fatalf("query(%d, %d) = %d, want %d", minTime, maxTime, got, mean)
+		}
 	}
 }
