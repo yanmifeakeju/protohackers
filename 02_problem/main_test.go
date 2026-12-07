@@ -264,9 +264,25 @@ func TestHandler(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			serverConn, clientConn := net.Pipe()
-			go handle(serverConn)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				handle(serverConn)
+			}()
 
-			defer clientConn.Close()
+			// Closing our end must make handle see EOF and return. Waiting
+			// for it proves that, and keeps the goroutine from outliving
+			// the test.
+			t.Cleanup(func() {
+				clientConn.Close()
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					serverConn.Close()
+					t.Error("handler did not return after the client closed")
+				}
+			})
+
 			if err := clientConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatalf("set deadline failed: %v", err)
 			}
