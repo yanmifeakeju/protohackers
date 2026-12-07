@@ -53,7 +53,7 @@ func TestRoom(t *testing.T) {
 		}
 
 		closed := newQueuedClient(t, "user3")
-		closed.Close()
+		closed.close()
 		if err := r.add(3, closed.client); !errors.Is(err, errClientClosed) {
 			t.Errorf("add closed client: got %v, want %v", err, errClientClosed)
 		}
@@ -192,7 +192,7 @@ func newQueuedClient(t *testing.T, name string) *queuedClient {
 		out:  make(chan string, outgoingQueueSize),
 		done: make(chan struct{}),
 	}
-	t.Cleanup(func() { c.Close(); peer.Close() })
+	t.Cleanup(func() { c.close(); peer.Close() })
 	return &queuedClient{client: c}
 }
 

@@ -39,65 +39,72 @@ func chat(r *room) func(net.Conn) {
 	var nextID atomic.Uint64
 
 	return func(conn net.Conn) {
-		var c *client
-		var clientID uint64
-		remoteAddr := conn.RemoteAddr().String()
+		log := slog.With("remote_addr", conn.RemoteAddr().String())
+		log.Info("Accepted")
 
-		defer func() {
-			if c == nil {
-				_ = conn.Close()
-				return
-			}
-			c.Close()
-
-			if err := <-c.exited; err != nil &&
-				!errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
-				slog.Debug("write", "remote_addr", remoteAddr, "err", err)
-			}
-
-			r.remove(clientID)
-		}()
-
-		slog.Info("Accepted", "remote_addr", remoteAddr)
-
-		if _, err := io.WriteString(conn, "Welcome to budgetchat! What shall I call you?\n"); err != nil {
-			slog.Debug("write welcome", "err", err)
+		sc, name, ok := handshake(conn, log)
+		if !ok {
+			_ = conn.Close()
+			log.Info("Disconnected")
 			return
 		}
 
-		sc := bufio.NewScanner(conn)
-		sc.Buffer(make([]byte, 0, 1024), 4096)
+		session(r, nextID.Add(1), name, conn, sc, log.With("name", name))
+	}
+}
 
-		if !sc.Scan() {
-			if err := sc.Err(); err != nil {
-				slog.Debug("read name", "remote_addr", remoteAddr, "err", err)
-			}
-			return
-		}
+// Returns the scanner because it may have buffered bytes past the name.
+func handshake(conn net.Conn, log *slog.Logger) (*bufio.Scanner, string, bool) {
+	if _, err := io.WriteString(conn, "Welcome to budgetchat! What shall I call you?\n"); err != nil {
+		log.Debug("write welcome", "err", err)
+		return nil, "", false
+	}
 
-		name := sc.Text()
-		if !validName(name) {
-			return
-		}
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 1024), 4096)
 
-		clientID = nextID.Add(1)
-		c = newClient(name, conn)
-
-		if err := r.add(clientID, c); err != nil {
-			slog.Debug("room.add", "err", err)
-			return
-		}
-
-		for sc.Scan() {
-			if err := r.send(clientID, sc.Text()); err != nil {
-				slog.Error("room.send", "err", err)
-				return
-			}
-		}
-
+	if !sc.Scan() {
 		if err := sc.Err(); err != nil {
-			slog.Debug("read", "remote_addr", remoteAddr, "err", err)
+			log.Debug("read name", "err", err)
 		}
+		return nil, "", false
+	}
+
+	name := sc.Text()
+	if !validName(name) {
+		log.Debug("invalid name", "name", name)
+		return nil, "", false
+	}
+
+	return sc, name, true
+}
+
+func session(r *room, id uint64, name string, conn net.Conn, sc *bufio.Scanner, log *slog.Logger) {
+	c := newClient(name, conn)
+	defer func() {
+		c.close()
+		if err := <-c.exited; err != nil &&
+			!errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+			log.Debug("write", "err", err)
+		}
+		r.remove(id)
+		log.Info("Disconnected")
+	}()
+
+	if err := r.add(id, c); err != nil {
+		log.Debug("room.add", "err", err)
+		return
+	}
+
+	for sc.Scan() {
+		if err := r.send(id, sc.Text()); err != nil {
+			log.Error("room.send", "err", err)
+			return
+		}
+	}
+
+	if err := sc.Err(); err != nil {
+		log.Debug("read", "err", err)
 	}
 }
 

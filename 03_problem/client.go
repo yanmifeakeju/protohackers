@@ -32,7 +32,7 @@ func newClient(name string, conn net.Conn) *client {
 	return c
 }
 
-func (c *client) Close() {
+func (c *client) close() {
 	c.once.Do(func() {
 		close(c.done)
 		_ = c.conn.Close()
@@ -52,7 +52,7 @@ func (c *client) enqueue(message string) bool {
 	case c.out <- message:
 		return true
 	default:
-		c.Close()
+		c.close()
 		return false
 	}
 }
@@ -63,7 +63,7 @@ func (c *client) writeLoop() {
 		c.exited <- writeErr
 		close(c.exited)
 	}()
-	defer c.Close()
+	defer c.close()
 
 	for {
 		select {

@@ -13,7 +13,7 @@ import (
 func TestClientWritesInOrder(t *testing.T) {
 	conn, peer := net.Pipe()
 	c := newClient("alice", conn)
-	t.Cleanup(func() { c.Close(); peer.Close(); waitForWriter(t, c.exited) })
+	t.Cleanup(func() { c.close(); peer.Close(); waitForWriter(t, c.exited) })
 	if err := peer.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestClientCloseUnblocksIO(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer peer.Close()
 	c := newClient("alice", conn)
-	defer c.Close()
+	defer c.close()
 
 	readExited := make(chan struct{})
 	go func() {
@@ -42,7 +42,7 @@ func TestClientCloseUnblocksIO(t *testing.T) {
 	c.enqueue("blocked write\n")
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Go(c.Close)
+		wg.Go(c.close)
 	}
 	wg.Wait()
 	waitForExit(t, readExited)
@@ -70,7 +70,7 @@ func TestClientWriteFailureClosesConnection(t *testing.T) {
 
 	writeErr := errors.New("write failed")
 	c := newClient("alice", failingWriteConn{Conn: conn, err: writeErr})
-	defer c.Close()
+	defer c.close()
 	if !c.enqueue("hello\n") {
 		t.Fatal("enqueue failed")
 	}
@@ -108,7 +108,7 @@ func TestClientCloseReportsNil(t *testing.T) {
 	defer peer.Close()
 
 	c := newClient("alice", conn)
-	c.Close()
+	c.close()
 
 	if err := waitForWriter(t, c.exited); err != nil {
 		t.Fatalf("idle writer shutdown: %v", err)
