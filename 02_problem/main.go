@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/binary"
@@ -47,8 +48,9 @@ func handle(conn net.Conn) {
 
 	var st store
 
+	r := bufio.NewReader(conn)
 	for {
-		_, err := io.ReadFull(conn, data[:])
+		_, err := io.ReadFull(r, data[:])
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				log.Debug("read", "err", err)
@@ -56,13 +58,13 @@ func handle(conn net.Conn) {
 			return
 		}
 
-		op, v1, v2 := decode(data)
+		m := decode(data)
 
-		switch op {
+		switch m.op {
 		case 'I':
-			st.insert(v1, v2)
+			st.insert(m.first, m.second)
 		case 'Q':
-			binary.BigEndian.PutUint32(out[:], uint32(st.query(v1, v2)))
+			binary.BigEndian.PutUint32(out[:], uint32(st.query(m.first, m.second)))
 			if _, err := conn.Write(out[:]); err != nil {
 				log.Debug("write", "err", err)
 				return
@@ -71,8 +73,18 @@ func handle(conn net.Conn) {
 	}
 }
 
-func decode(data [9]byte) (byte, int32, int32) {
-	return data[0], int32(binary.BigEndian.Uint32(data[1:5])), int32(binary.BigEndian.Uint32(data[5:9]))
+type message struct {
+	op     byte
+	first  int32 // 'I': timestamp; 'Q': minTime
+	second int32 // 'I': price; 'Q': maxTime
+}
+
+func decode(data [9]byte) message {
+	return message{
+		op:     data[0],
+		first:  int32(binary.BigEndian.Uint32(data[1:5])),
+		second: int32(binary.BigEndian.Uint32(data[5:9])),
+	}
 }
 
 // store keeps prices sorted by timestamp.

@@ -21,57 +21,41 @@ func makePayload(op byte, v1, v2 int32) [9]byte {
 
 func TestDecode(t *testing.T) {
 	tests := []struct {
-		name     string
-		input    [9]byte
-		wantOp   byte
-		wantVal1 int32
-		wantVal2 int32
+		name  string
+		input [9]byte
+		want  message
 	}{
 		{
-			name:     "all zeros",
-			input:    [9]byte{},
-			wantOp:   0x00,
-			wantVal1: 0,
-			wantVal2: 0,
+			name:  "all zeros",
+			input: [9]byte{},
+			want:  message{op: 0x00, first: 0, second: 0},
 		},
 		{
-			name:     "positive values (418 and 1066291636)",
-			input:    [9]byte{0x01, 0x00, 0x00, 0x01, 0xa2, 0x3f, 0x8e, 0x51, 0xb4},
-			wantOp:   0x01,
-			wantVal1: 418,
-			wantVal2: 1066291636,
+			name:  "positive values (418 and 1066291636)",
+			input: [9]byte{0x01, 0x00, 0x00, 0x01, 0xa2, 0x3f, 0x8e, 0x51, 0xb4},
+			want:  message{op: 0x01, first: 418, second: 1066291636},
 		},
 		{
-			name:     "negative ones (all 0xff bytes)",
-			input:    [9]byte{0x02, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
-			wantOp:   0x02,
-			wantVal1: -1,
-			wantVal2: -1,
+			name:  "negative ones (all 0xff bytes)",
+			input: [9]byte{0x02, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+			want:  message{op: 0x02, first: -1, second: -1},
 		},
 		{
-			name:     "mixed positive and negative values",
-			input:    makePayload(0x03, -42, 123456),
-			wantOp:   0x03,
-			wantVal1: -42,
-			wantVal2: 123456,
+			name:  "mixed positive and negative values",
+			input: makePayload(0x03, -42, 123456),
+			want:  message{op: 0x03, first: -42, second: 123456},
 		},
 		{
-			name:     "int32 min and max boundaries",
-			input:    makePayload(0xff, math.MinInt32, math.MaxInt32),
-			wantOp:   0xff,
-			wantVal1: math.MinInt32,
-			wantVal2: math.MaxInt32,
+			name:  "int32 min and max boundaries",
+			input: makePayload(0xff, math.MinInt32, math.MaxInt32),
+			want:  message{op: 0xff, first: math.MinInt32, second: math.MaxInt32},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			gotOp, gotVal1, gotVal2 := decode(tc.input)
-			if gotOp != tc.wantOp || gotVal1 != tc.wantVal1 || gotVal2 != tc.wantVal2 {
-				t.Errorf("decode(%x) = (%q, %d, %d), want (%q, %d, %d)",
-					tc.input, gotOp, gotVal1, gotVal2,
-					tc.wantOp, tc.wantVal1, tc.wantVal2,
-				)
+			if got := decode(tc.input); got != tc.want {
+				t.Errorf("decode(%x) = %+v, want %+v", tc.input, got, tc.want)
 			}
 		})
 	}
