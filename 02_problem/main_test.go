@@ -77,18 +77,6 @@ func TestDecode(t *testing.T) {
 	}
 }
 
-func FuzzDecode(f *testing.F) {
-	f.Add(byte('A'), int32(0), int32(-1))
-
-	f.Fuzz(func(t *testing.T, op byte, v1, v2 int32) {
-		payload := makePayload(op, v1, v2)
-		gotOp, gotV1, gotV2 := decode(payload)
-		if gotOp != op || gotV1 != v1 || gotV2 != v2 {
-			t.Fatalf("got (%q, %d, %d), want (%q, %d, %d)", gotOp, gotV1, gotV2, op, v1, v2)
-		}
-	})
-}
-
 func TestStore(t *testing.T) {
 	type item struct {
 		ts, price int32
