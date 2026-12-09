@@ -10,6 +10,7 @@ Solutions to [Protohackers](https://protohackers.com/) server programming challe
 | 1 | [Prime Time](https://protohackers.com/problem/1) | [`01_problem`](./01_problem) |
 | 2 | [Means to an End](https://protohackers.com/problem/2) | [`02_problem`](./02_problem) |
 | 3 | [Budget Chat](https://protohackers.com/problem/3) | [`03_problem`](./03_problem) |
+| 4 | [Unusual Database Program](https://protohackers.com/problem/4) | [`04_problem`](./04_problem) |
 
 ## Running a Solution
 
