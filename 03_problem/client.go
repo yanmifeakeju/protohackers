@@ -29,6 +29,7 @@ func newClient(name string, conn net.Conn) *client {
 		exited: make(chan error, 1),
 	}
 	go c.writeLoop()
+
 	return c
 }
 

@@ -11,6 +11,7 @@ Solutions to [Protohackers](https://protohackers.com/) server programming challe
 | 2 | [Means to an End](https://protohackers.com/problem/2) | [`02_problem`](./02_problem) |
 | 3 | [Budget Chat](https://protohackers.com/problem/3) | [`03_problem`](./03_problem) |
 | 4 | [Unusual Database Program](https://protohackers.com/problem/4) | [`04_problem`](./04_problem) |
+| 5 | [Mob in the Middle](https://protohackers.com/problem/5) | [`05_problem`](./05_problem) |
 
 ## Running a Solution
 
